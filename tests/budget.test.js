@@ -288,6 +288,54 @@ window.runBudgetTests = async function (w) {
     w.document.getElementById('bank-recon-list-prive').innerHTML = '';
   }
 
+  // --- Geldautomaat (v3.83): een opname of storting is een overschrijving met de contantrekening ---
+  {
+    const accs = [{ id: 1, name: 'Betaal', scope: 'prive', type: 'checking' }, { id: 2, name: 'Spaar', scope: 'prive', type: 'savings' },
+      { id: 3, name: 'Contant', scope: 'prive', type: 'cash' }, { id: 4, name: 'Zaak', scope: 'zakelijk', type: 'checking' }];
+    const automaat = 'Geldmaat Voorbeeldstraat 6>PLAATS28.11.2026 16U25 KV002 000000 MCC:6011      NLNEDERLAND';
+    const rij = (acc, amount, payee, raw_description) => ({ id: 'g', account_id: acc, date: '2026-11-28', amount, payee, raw_description });
+    const vind = (r, aliases, list) => w.suggestTransferAccount(r, aliases || [], list || accs);
+    const kas = s => !!s && s.accountId === 3 && s.source === 'cash';
+    check('Geldautomaat: een opname stelt de contantrekening voor', kas(vind(rij(1, -300, null, automaat))));
+    check('Geldautomaat: een storting ook', kas(vind(rij(1, 120, null, automaat))));
+    check('Geldautomaat: herkend aan "Geldmaat" of aan de code MCC:6011', kas(vind(rij(1, -50, 'GELDMAAT 1234', ''))) && kas(vind(rij(1, -50, null, 'ATM Example Street>LONDON MCC:6011 GBR'))));
+    check('Geldautomaat: een gewone winkel of "Geldmaatje" niet', !vind(rij(1, -50, null, 'Supermarkt 0123 >PLAATS MCC:5411')) && !vind(rij(1, -50, null, 'Geldmaatje BV')));
+    check('Geldautomaat: geen gok zonder kas in dezelfde scope', !vind(rij(4, -100, null, automaat)));
+    check('Geldautomaat: bij twee contantrekeningen kiest de app niet', !vind(rij(1, -100, null, automaat), [], accs.concat([{ id: 5, name: 'Kleingeld', scope: 'prive', type: 'cash' }])));
+    const regel = { id: 1, pattern: 'Geldmaat Voorbeeldstraat', alias: 'x', transfer_account_id: 2, transfer_for_account_id: 1 };
+    const metRegel = vind(rij(1, -300, null, automaat), [regel]);
+    check('Geldautomaat: een geleerde regel gaat voor', !!metRegel && metRegel.accountId === 2 && metRegel.source === 'rule', JSON.stringify(metRegel));
+
+    w.__db.accounts.push({ id: 9100, name: 'Contant', type: 'cash', scope: 'prive', bank: null, starting_balance: 0 });
+    const regelsVoor = (w.__db.payee_aliases || []).length;
+    const txVoor = w.__db.transactions.map(t => t.id);
+    w.__db.bank_transactions_staging.push({ id: 'geld-1', account_id: 1, date: raw.todayStr, amount: -80, payee: null, raw_description: automaat, processed_at: null });
+    await w.loadStagingList('prive');
+    await wait(300);
+    const kaart = w.document.querySelector('#bank-recon-list-prive .recon-item');
+    const kies = kaart && kaart.querySelector('.recon-transfer-select');
+    const label = kaart && kaart.querySelector('.recon-transfer-learn-label');
+    check('Geldautomaat: de kaart toont meteen "Overschrijving naar" met Contant gekozen', !!kies && kies.value === '9100' && kaart.querySelector('.recon-transfer').style.display === 'block' && /Overschrijving naar/.test(kaart.textContent), kies ? kies.value : 'geen kaart');
+    check('Geldautomaat: bij Contant valt er niets te onthouden', !!label && label.style.display === 'none');
+    if (kies && label) {
+      const zet = v => { kies.value = v; kies.dispatchEvent(new w.Event('change', { bubbles: true })); };
+      zet('2');
+      const zichtbaar = label.style.display !== 'none';
+      zet('9100');
+      check('Geldautomaat: bij een andere rekening verschijnt "Onthoud" en verdwijnt weer bij Contant', zichtbaar && label.style.display === 'none');
+      click(kaart.querySelector('.recon-transfer-btn'));
+      await wait(900);
+      const nieuw = w.__db.transactions.filter(t => !txVoor.includes(t.id));
+      check('Geldautomaat: Boek maakt de overschrijving en leert geen regel per automaat', nieuw.length === 2 && nieuw.some(t => t.account_id === 9100 && Number(t.amount) === 80) && (w.__db.payee_aliases || []).length === regelsVoor,
+        `${nieuw.length} boekingen, ${(w.__db.payee_aliases || []).length - regelsVoor} nieuwe regels`);
+    }
+    w.__db.bank_transactions_staging.length = 0;
+    w.__db.transactions = w.__db.transactions.filter(t => txVoor.includes(t.id));
+    w.__db.accounts = w.__db.accounts.filter(a => a.id !== 9100);
+    w.document.getElementById('bank-recon-list-prive').innerHTML = '';
+    w.eval('invalidateLedger()');
+  }
+
   // --- Dubbelcontrole bij een nieuwe transactie (v3.82): dezelfde boeking staat al op een andere rekening ---
   {
     const accs = [{ id: 1, name: 'Betaal', scope: 'prive' }, { id: 2, name: 'Visa', scope: 'prive' }, { id: 3, name: 'Zaak', scope: 'zakelijk' }];

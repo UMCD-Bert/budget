@@ -1050,7 +1050,7 @@ function hideOfflineBanner() {
   if (el) el.classList.remove('show');
 }
 
-const APP_VERSION = 'v3.82';
+const APP_VERSION = 'v3.83';
 document.getElementById('version').textContent = APP_VERSION;
 
 // ---- Bankkoppelingen (Enable Banking) ----
@@ -1411,7 +1411,13 @@ function findTransferPairs(rows, blockedIds) {
   return result;
 }
 
-// Geleerde regel (langste patroon wint), anders een naam die een rekeningnaam als los woord bevat.
+// v3.83: een geldautomaat is "Geldmaat" in de naam of omschrijving, of de internationale code voor geldautomaten (MCC 6011) van de bank.
+function isCashMachine(texts) {
+  return texts.some(t => patternMatchesText('geldmaat', t) || patternMatchesText('mcc:6011', t));
+}
+
+// Geleerde regel (langste patroon wint). Anders, bij een geldautomaat, de contantrekening van dezelfde scope als dat er precies één is
+// (opname of storting). Anders een naam die een rekeningnaam als los woord bevat.
 function suggestTransferAccount(row, aliases, accounts) {
   const texts = [row.payee, deriveStableName(row.raw_description), row.raw_description]
     .filter(Boolean).map(t => t.toLowerCase());
@@ -1429,6 +1435,12 @@ function suggestTransferAccount(row, aliases, accounts) {
   }
   if (rule && accounts.some(a => a.id === rule.transfer_account_id && !a.closed)) {
     return { accountId: rule.transfer_account_id, source: 'rule', aliasId: rule.id };
+  }
+  const own = accounts.find(a => a.id === row.account_id);
+  if (own && isCashMachine(texts)) {
+    // Geen gok op de kas van de andere scope, en niet kiezen als er meer zijn.
+    const cash = accounts.filter(a => !a.closed && a.id !== row.account_id && a.type === 'cash' && a.scope === own.scope);
+    if (cash.length === 1) return { accountId: cash[0].id, source: 'cash', aliasId: null };
   }
   let best = null;
   accounts.forEach(a => {
@@ -1531,7 +1543,7 @@ async function loadStagingList(scope) {
           <select class="recon-transfer-select" style="flex:1; min-width:120px; width:auto; padding:4px; font-size:12px;">${transferOptionsHtml(accounts, row, tSugg ? tSugg.accountId : null)}</select>
           <button class="btn-save recon-transfer-btn" style="padding:4px 8px; font-size:12px;">Boek</button>
         </div>
-        ${key ? `<label style="display:flex; align-items:flex-start; gap:6px; margin-top:4px; font-size:12px; color:#666;"><input type="checkbox" class="recon-transfer-learn" style="width:auto; margin-top:2px;" checked> <span style="overflow-wrap:anywhere;">Onthoud "${escapeHtml(key)}" voor volgende keer</span></label>` : ''}
+        ${key ? `<label class="recon-transfer-learn-label" style="display:${tSugg && tSugg.source === 'cash' ? 'none' : 'flex'}; align-items:flex-start; gap:6px; margin-top:4px; font-size:12px; color:#666;"><input type="checkbox" class="recon-transfer-learn" style="width:auto; margin-top:2px;" checked> <span style="overflow-wrap:anywhere;">Onthoud "${escapeHtml(key)}" voor volgende keer</span></label>` : ''}
       </div>`;
     }
 
@@ -1568,6 +1580,13 @@ async function loadStagingList(scope) {
       div.querySelector('.recon-pair-btn').addEventListener('click', (e) => reconBookPair(row, pairRow, scope, accountsById, e.currentTarget));
     } else {
       div.querySelector('.recon-transfer-btn').addEventListener('click', (e) => reconBookTransfer(row, scope, div, key, tSugg, accountsById, e.currentTarget));
+      // De kas bij een geldautomaat hoeft niet onthouden te worden; kies je iets anders, dan verschijnt het vinkje.
+      const learnLabel = div.querySelector('.recon-transfer-learn-label');
+      if (learnLabel && tSugg && tSugg.source === 'cash') {
+        div.querySelector('.recon-transfer-select').addEventListener('change', (e) => {
+          learnLabel.style.display = Number(e.target.value) === Number(tSugg.accountId) ? 'none' : 'flex';
+        });
+      }
       const toggle = div.querySelector('.recon-transfer-toggle');
       if (toggle) toggle.addEventListener('click', () => {
         div.querySelector('.recon-transfer').style.display = 'block';
@@ -1661,7 +1680,8 @@ async function reconBookPair(row, other, scope, accountsById, btn) {
 async function learnTransferAlias(key, row, accountId, tSugg) {
   const pattern = (key || '').trim();
   if (!pattern) return;
-  if (tSugg && tSugg.source === 'name' && tSugg.accountId === accountId) return; // de naam bevat de rekeningnaam al, niets te onthouden
+  // De naam bevat de rekeningnaam al, of een geldautomaat wordt vanzelf herkend: niets te onthouden (ook niet per automaat).
+  if (tSugg && tSugg.source !== 'rule' && tSugg.accountId === accountId) return;
   if (!aliasTransferColumnAvailable) {
     alert('De overschrijving is geboekt. Onthouden lukt pas nadat de SQL-update voor overschrijving-regels is uitgevoerd.');
     return;
