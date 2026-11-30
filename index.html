@@ -1050,7 +1050,7 @@ function hideOfflineBanner() {
   if (el) el.classList.remove('show');
 }
 
-const APP_VERSION = 'v3.83';
+const APP_VERSION = 'v3.84';
 document.getElementById('version').textContent = APP_VERSION;
 
 // ---- Bankkoppelingen (Enable Banking) ----
@@ -4172,10 +4172,15 @@ function renderBudget(force) {
     reservation: roots.filter(c => c.type === 'reservation')
   };
 
+  // v3.84: is niets meer rood, dan gaat "Alleen rood" uit vóórdat de lijsten worden getekend. De knop om het uit te zetten
+  // staat in de regel over rode categorieën en die verdwijnt dan; anders blijven alle budgetten verborgen.
+  if (!['expense', 'reservation'].some(type => rootsByType[type].some(c => info(c, type).red > 0))) budgetOnlyRed = false;
+
   function renderColumn(container, totalEl, rootsForType, type, emptyMsg, totalLabel) {
     const ordered = type === 'income' ? rootsForType : redFirst(rootsForType, type);
     const html = ordered.map(c => renderNode(c, type, 0)).join('');
-    container.innerHTML = html || `<div class="empty">${budgetOnlyRed ? 'Niets rood in deze lijst.' : emptyMsg}</div>`;
+    const leeg = budgetOnlyRed ? 'Niets rood in deze lijst.<br><button type="button" class="cat-detail-link" data-show-all>Alles tonen</button>' : emptyMsg;
+    container.innerHTML = html || `<div class="empty">${leeg}</div>`;
     const grand = rootsForType.reduce((acc, c) => {
       const s = info(c, type);
       return { begroot: acc.begroot + s.begroot, gerealiseerd: acc.gerealiseerd + s.gerealiseerd, resterend: acc.resterend + s.resterend };
@@ -4201,7 +4206,6 @@ function renderBudget(force) {
     const btn = document.querySelector(`[data-ie-tabs="budget"] .ie-tab-btn[data-ie-type="${type}"]`);
     if (btn) btn.innerHTML = BUDGET_TYPE_LABELS[type] + (typeRed > 0 ? ` <span class="tab-red">${typeRed}</span>` : '');
   });
-  if (redCount === 0) budgetOnlyRed = false;
 
   const items = [];
   if (redCount > 0) items.push(`<button type="button" class="attn-row" data-attn="red"><span><span class="attn-dot"></span>${redCount} ${redCount === 1 ? 'categorie' : 'categorieën'} rood · -${formatEuroWhole(redSum)}</span><span class="attn-go">${budgetOnlyRed ? 'Alles tonen' : 'Alleen rood'} ›</span></button>`);
@@ -4211,7 +4215,8 @@ function renderBudget(force) {
   attentionEl.innerHTML = items.length ? `<div class="attn-card"><div class="attn-title">Aandacht</div>${items.join('')}</div>` : '';
 
   hideOfflineBanner();
-  cacheSnapshotSet('budget_' + raw.monthStr, {
+  // Een gefilterde weergave niet bewaren: offline zou je dan alleen de rode categorieën terugkrijgen.
+  if (!budgetOnlyRed) cacheSnapshotSet('budget_' + raw.monthStr, {
     rtaText: rtaEl.textContent,
     rtaClass: rtaEl.className,
     rtaNoteHTML: rtaNoteEl.innerHTML,
@@ -4238,6 +4243,7 @@ function renderBudget(force) {
     if (goto) { e.stopPropagation(); goToTransactionsForCategory(Number(goto.dataset.gotoTxn), budgetViewMonth); return; }
     const edit = t.closest('[data-edit-group]');
     if (edit) { e.stopPropagation(); openBulkAssign(edit.dataset.editGroup, edit.dataset.type); return; }
+    if (t.closest('[data-show-all]')) { budgetOnlyRed = false; renderBudget(true); return; }
     const attn = t.closest('[data-attn]');
     if (attn) {
       const kind = attn.dataset.attn;

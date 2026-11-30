@@ -464,5 +464,49 @@ window.runBudgetTests = async function (w) {
     }
   }
 
+  // --- v3.84: "Alleen rood" mag nooit budgetten verbergen zonder weg terug ---
+  {
+    const bewaard = JSON.parse(JSON.stringify(w.__db.budget_months));
+    click(w.document.querySelector('nav button[data-tab="budget"]'));
+    await w.loadBudget(); await wait(600);
+    const lijst = soort => $('budget-groups-' + soort);
+    const groepen = soort => [...lijst(soort).querySelectorAll('[data-budget-toggle], .cat-row')].length;
+    const filterKnop = () => w.document.querySelector('[data-attn="red"]');
+    // Vul in één lijst elk rood budget ruim aan, zoals de gebruiker dat doet met het filter aan.
+    const vulAan = async soort => {
+      for (let n = 0; n < 10; n++) {
+        const dek = lijst(soort).querySelector('[data-cover]');
+        if (!dek) return;
+        const veld = lijst(soort).querySelector(`input.assign[data-cat="${dek.dataset.cover}"]`);
+        veld.value = String(Number(veld.value) + 5000);
+        veld.dispatchEvent(new w.Event('change', { bubbles: true }));
+        await wait(700);
+      }
+    };
+    await vulAan('reservation'); // eerdere tests laten ook een reservering rood achter; hier begint alleen Uitgaven rood
+    const alles = { uitgaven: groepen('expense'), reserveringen: groepen('reservation') };
+    check('Alleen rood: uitgangspunt is rood in Uitgaven en niet in Reserveringen', !!lijst('expense').querySelector('.red-badge, [data-cover]') && !lijst('reservation').querySelector('.red-badge, [data-cover]'));
+    click(filterKnop()); await wait(300);
+    const leeg = lijst('reservation');
+    check('Alleen rood: een lijst zonder rood legt dat uit en heeft de knop Alles tonen', leeg.innerText.includes('Niets rood in deze lijst') && !!leeg.querySelector('[data-show-all]'), leeg.innerText);
+    const snap = w.cacheSnapshotGet('budget_' + g('budgetRaw').monthStr);
+    check('Alleen rood: een gefilterde lijst komt niet in de offline-kopie', !!snap && !snap.data.reservationHTML.includes('Niets rood'));
+    const toon = lijst('reservation').querySelector('[data-show-all]');
+    if (toon) click(toon);
+    await wait(300);
+    check('Alleen rood: Alles tonen zet het filter uit en toont alles weer', !g('budgetOnlyRed') && groepen('reservation') === alles.reserveringen && groepen('expense') >= alles.uitgaven);
+    if (!g('budgetOnlyRed')) click(filterKnop());
+    await wait(300);
+    await vulAan('expense');
+    check('Alleen rood: na het laatste rode budget staat het filter uit en is de knop weg', !g('budgetOnlyRed') && !filterKnop(), g('budgetOnlyRed'));
+    const namen = soort => lijst(soort).innerText;
+    check('Alleen rood: daarna staan alle budgetten er meteen weer', !namen('expense').includes('Niets rood') && !namen('reservation').includes('Niets rood') && groepen('reservation') === alles.reserveringen && lijst('expense').querySelectorAll('[data-budget-toggle]').length > 0,
+      namen('expense').slice(0, 80));
+    w.__db.budget_months.length = 0;
+    bewaard.forEach(r => w.__db.budget_months.push(r));
+    w.eval('budgetOnlyRed = false');
+    await w.loadBudget(); await wait(600);
+  }
+
   return results;
 };
