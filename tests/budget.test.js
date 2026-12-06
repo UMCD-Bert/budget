@@ -464,6 +464,14 @@ window.runBudgetTests = async function (w) {
     }
   }
 
+  // --- OVpay: elke rit heeft een eenmalige code vooraan; één regel op "www.ovpay" herkent ze allemaal (verzonnen codes) ---
+  {
+    const regel = [{ id: 9, pattern: 'www.ovpay', alias: 'Openbaar Vervoer', category_id: 13, transfer_account_id: null, transfer_for_account_id: null }];
+    const rit = code => ({ id: code, account_id: 1, date: '2026-10-16', amount: -2.31, payee: null, raw_description: `${code}    >www.ovpay 16.10.2026 14U17 KV001 PT3142AA MCC:4111                      NLNEDERLAND` });
+    check('OVpay: één regel op www.ovpay herkent ritten met verschillende codes', ['NLOVAAAAAAAAAAAAA1', 'NLOVBBBBBBBBBBBBB2'].every(c => { const a = w.matchPayeeAlias(rit(c), regel); return a && a.category_id === 13; }));
+    check('OVpay: een andere naam met alleen dezelfde beginletters past niet', !w.matchPayeeAlias({ id: 'x', payee: null, raw_description: 'Kaartverkoop >www.ovpayments.example 17.10.2026' }, regel));
+  }
+
   // --- v3.84: "Alleen rood" mag nooit budgetten verbergen zonder weg terug ---
   {
     const bewaard = JSON.parse(JSON.stringify(w.__db.budget_months));
