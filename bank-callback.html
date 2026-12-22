@@ -80,7 +80,7 @@ try {
     }
     localStorage.removeItem("enable_banking_auth_state");
 
-    // Welke bank-knop is gebruikt om deze flow te starten (asn/rabo/abnamro) — voor
+    // Welke bank-knop is gebruikt om deze flow te starten (asn/rabo/nn/abnamro) — voor
     // het filteren van de kandidatenlijst hieronder. Kan ontbreken (bv. oud tabblad);
     // in dat geval tonen we alle betaalrekeningen ongefilterd i.p.v. de flow te blokkeren.
     const startedBank = localStorage.getItem("enable_banking_auth_bank");
@@ -115,7 +115,7 @@ try {
   // Vertaalt de flow-key (zoals gebruikt in index.html/bank-auth-start) naar de
   // waarde die in accounts.bank staat. Moet in sync blijven met ASPSPS in
   // bank-auth-start en met de bank-select-opties van de app.
-  const BANK_KEY_TO_ACCOUNT_BANK = { asn: "asn", rabo: "rabobank", abnamro: "abnamro" };
+  const BANK_KEY_TO_ACCOUNT_BANK = { asn: "asn", rabo: "rabobank", nn: "nn", abnamro: "abnamro" };
 
   async function showMapping(result, startedBank) {
     setStatus(

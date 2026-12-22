@@ -516,5 +516,33 @@ window.runBudgetTests = async function (w) {
     await w.loadBudget(); await wait(600);
   }
 
+  // --- v3.85: Nationale-Nederlanden als extra bank (naam, logo, koppelknop en status) ---
+  {
+    const opties = w.bankSelectOptions('nn');
+    check('NN: staat in de keuzelijst bij een rekening', opties.includes('value="nn" selected>Nationale-Nederlanden<'), opties.slice(0, 120));
+    check('NN: heeft een eigen logo', w.bankLogoHtml('nn').includes('data:image/png;base64,') && w.bankLogoHtml('nn').includes('alt="Nationale-Nederlanden"'));
+    check('NN: de naam krijgt de bank erbij', w.bankAccountLabel({ name: 'Betaal', bank: 'nn' }) === 'Nationale-Nederlanden · Betaal');
+
+    let gevraagd = null;
+    w.__nnVraag = (naam, o) => { gevraagd = { naam, bank: o && o.body && o.body.bank }; };
+    w.eval("Object.defineProperty(sb, 'functions', { configurable: true, value: { invoke: async (n, o) => { window.__nnVraag(n, o); return { data: { error: 'testfout' }, error: null }; } } })");
+    click($('bank-auth-nn-btn'));
+    await wait(300);
+    check('NN: de knop start de koppeling met bank "nn"', !!gevraagd && gevraagd.naam === 'bank-auth-start' && gevraagd.bank === 'nn', JSON.stringify(gevraagd));
+    check('NN: een fout bij het starten staat bij de privé-koppelingen', $('bankkoppeling-status-prive').textContent.includes('testfout'), $('bankkoppeling-status-prive').textContent);
+    $('bankkoppeling-status-prive').textContent = '';
+    w.eval("Object.defineProperty(sb, 'functions', { configurable: true, value: { invoke: async () => ({ data: { results: [] }, error: null }) } })");
+
+    const rek = w.__db.accounts.find(a => a.id === 1), oud = { ...rek };
+    Object.assign(rek, { bank: 'nn', enable_banking_account_uid: 'nn-1' });
+    await w.updateBankLinkStatus();
+    const merk = soort => w.document.querySelector('.bank-link-indicator[data-bank="' + soort + '"]').textContent.trim();
+    check('NN: een gekoppelde rekening toont het koppelteken bij de NN-knop', merk('nn') === '🔗', merk('nn'));
+    Object.assign(rek, oud);
+    delete rek.enable_banking_account_uid;
+    await w.updateBankLinkStatus();
+    check('NN: zonder koppeling is het teken weer weg', merk('nn') === '', merk('nn'));
+  }
+
   return results;
 };
