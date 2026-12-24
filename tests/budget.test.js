@@ -42,6 +42,31 @@ window.runBudgetTests = async function (w) {
     check('Zonder categorie: wel Klaar om toe te wijzen: het bedrag gaat er nog steeds van af', near(w.deriveBudgetModel({ ...rawG, accounts: accs, txns: inv.transacties.concat([tx(90011, 9001, { bewust_zonder_categorie: true })]) }).rta, mg.rta - 10));
   }
 
+  // --- v3.86: schone lei. Zelfde getallen als SchoneLeiTests in BudgetKern. ---
+  {
+    const t = (id, date, amount, category_id) => ({ id, account_id: 1, category_id, date, amount, payee: 'x', cleared: true, link_type: null });
+    const basis = {
+      cats: [{ id: 1, parent_id: null, name: 'Boodschappen', type: 'expense' }, { id: 2, parent_id: null, name: 'Vakantie', type: 'reservation' }, { id: 3, parent_id: null, name: 'Salaris', type: 'income' }],
+      accounts: [{ id: 1, scope: 'prive', type: 'checking', starting_balance: 1000 }],
+      budgetRows: [{ category_id: 1, month: '2026-12-01', assigned: 100 }, { category_id: 2, month: '2026-12-01', assigned: 200 }, { category_id: 1, month: '2027-01-01', assigned: 50 }],
+      txns: [t(1, '2026-12-05', 500, 3), t(2, '2026-12-10', -130, 1), t(3, '2026-12-12', -40, null), t(4, '2027-01-05', -20, 1)],
+      splits: [{ transaction_id: 3, category_id: 1, amount: -25, transactions: { date: '2026-12-12' } }, { transaction_id: 3, category_id: 2, amount: -15, transactions: { date: '2026-12-12' } }],
+      recurring: [], stagingCount: 0, startMaand: '2027-01-01'
+    };
+    const reken = (maand, vandaag) => w.deriveBudgetModel({ ...basis, monthStr: maand, startStr: maand, endStr: maand === '2026-12-01' ? '2027-01-01' : '2027-02-01', todayStr: vandaag });
+    const rest = (mm, id) => (mm.cumAssignedMap[id] || 0) + (mm.cumSpentMap[id] || 0);
+    const dec = reken('2026-12-01', '2026-12-20'), jan = reken('2027-01-01', '2027-01-15'), vooruit = reken('2027-01-01', '2026-12-20'), terug = reken('2026-12-01', '2027-01-15');
+    check('Schone lei: vóór 1 januari verandert er niets', near(rest(dec, 1), -55) && near(rest(dec, 2), 185) && near(dec.rta, 1095) && near(dec.overspend, 55), dec.rta);
+    check('Schone lei: in januari beginnen uitgaven op nul, reserveringen gaan mee', near(rest(jan, 1), 30) && near(rest(jan, 2), 185) && near(jan.rta, 1095) && near(jan.overspend, 0), jan.rta);
+    check('Schone lei: januari vooruit plannen in december', near(rest(vooruit, 1), 30) && near(vooruit.rta, 1095), vooruit.rta);
+    check('Schone lei: december terugkijken houdt de oude standen', near(rest(terug, 1), -55) && near(terug.rta, 1095) && near(terug.overspend, 0), terug.rta);
+    check('Schone lei: zonder startmaand de oude regel', near(w.deriveBudgetModel({ ...basis, startMaand: null, monthStr: '2027-01-01', startStr: '2027-01-01', endStr: '2027-02-01', todayStr: '2027-01-15' }).overspend, 25));
+  }
+
+  // De rest van de tests gebruikt data rond "vandaag"; daar doet de schone lei niet mee.
+  w.eval('BUDGET_START_MAAND = null');
+  await w.loadBudget();
+
   // --- Basis: getallen kloppen met de database ---
   const m = g('budgetModel'), raw = g('budgetRaw');
   const prive = raw.accounts.filter(a => a.scope === 'prive');
@@ -408,6 +433,17 @@ window.runBudgetTests = async function (w) {
     delete rek.enable_banking_account_uid; delete rek.consent_valid_until;
     await w.updateBankLinkStatus();
     check('Koppeling: zonder koppelingen verdwijnt de banner', $('bank-expiry-banner').innerText.trim() === '');
+  }
+
+  // --- v3.86: Aankopen is geen eigen tab meer maar een onderdeel van Beheer ---
+  {
+    check('Aankopen: geen eigen knop in de navigatie', !w.document.querySelector('nav button[data-tab="possessions"]'));
+    click(w.document.querySelector('nav button[data-tab="beheer"]')); await wait(400);
+    click($('beheer-aankopen-btn')); await wait(200);
+    const lijst = $('possessions-list');
+    check('Aankopen: staat onder Beheer en is zichtbaar na het kiezen', lijst.closest('#tab-beheer') !== null && lijst.closest('.ie-column').classList.contains('mobile-active'));
+    click(w.document.querySelector('[data-ie-tabs="beheer"] .ie-tab-btn[data-ie-type="rekeningen"]'));
+    click(w.document.querySelector('nav button[data-tab="budget"]'));
   }
 
   // --- Meer dan 1000 transacties (PostgREST-limiet) ---
